@@ -1,0 +1,14 @@
+# Plants vs. Zombies GOTY Native 64-Bit Trainer (pvz_trainer.pxe)
+APP_NAME    := pvz_trainer
+APP_PXI     := pvz_trainer.pxi
+PXE_RING    := 3
+PXE_RUNTIME := posix
+
+APP_SRCS := \
+	trainer/main.c \
+	trainer/pak_tool.c \
+	trainer/trainer_ipc_client.c
+
+EXTRA_CFLAGS := -D__PIXEL_NEKO__ -Itrainer -Wno-unused-parameter
+
+include $(SDK_DIR)/pxe_app.mk

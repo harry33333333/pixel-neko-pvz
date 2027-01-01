@@ -1,0 +1,21 @@
+#ifndef _PVZ_PXE_COMPAT_CODECVT
+#define _PVZ_PXE_COMPAT_CODECVT
+#include <string>
+namespace std {
+template <typename Elem> class codecvt_utf8 {};
+template <typename Codecvt, typename Elem = wchar_t>
+class wstring_convert {
+public:
+    std::string to_bytes(const std::wstring& ws) {
+        std::string out;
+        for (wchar_t c : ws) if (c >= 0 && c < 128) out.push_back((char)c);
+        return out;
+    }
+    std::wstring from_bytes(const std::string& s) {
+        std::wstring out;
+        for (unsigned char c : s) out.push_back((wchar_t)c);
+        return out;
+    }
+};
+}
+#endif

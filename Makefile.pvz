@@ -1,0 +1,107 @@
+# Plants vs. Zombies 64-bit Native Port (pvz.pxe)
+APP_NAME    := pvz
+APP_PXI     := pvz.pxi
+PXE_RING    := 3
+PXE_RUNTIME := posix
+PXE_ALLOC   := mimalloc
+PXE_USE_SDL := 1
+PXE_CXX_STD := gnu++20
+PXE_RTTI    := 1
+
+XMP_DIR := third_party/libxmp/src
+XMP_SRCS := \
+	$(XMP_DIR)/virtual.c \
+	$(XMP_DIR)/format.c \
+	$(XMP_DIR)/period.c \
+	$(XMP_DIR)/player.c \
+	$(XMP_DIR)/read_event.c \
+	$(XMP_DIR)/dataio.c \
+	$(XMP_DIR)/misc.c \
+	$(XMP_DIR)/lfo.c \
+	$(XMP_DIR)/scan.c \
+	$(XMP_DIR)/control.c \
+	$(XMP_DIR)/filter.c \
+	$(XMP_DIR)/effects.c \
+	$(XMP_DIR)/mixer.c \
+	$(XMP_DIR)/mix_all.c \
+	$(XMP_DIR)/load_helpers.c \
+	$(XMP_DIR)/load.c \
+	$(XMP_DIR)/hio.c \
+	$(XMP_DIR)/smix.c \
+	$(XMP_DIR)/memio.c \
+	$(XMP_DIR)/filetype.c \
+	$(XMP_DIR)/loaders/common.c \
+	$(XMP_DIR)/loaders/itsex.c \
+	$(XMP_DIR)/loaders/sample.c \
+	$(XMP_DIR)/loaders/xm_load.c \
+	$(XMP_DIR)/loaders/mod_load.c \
+	$(XMP_DIR)/loaders/s3m_load.c \
+	$(XMP_DIR)/loaders/it_load.c
+
+APP_SRCS := \
+	third_party/stb_vorbis/stb_vorbis.c \
+	platform/pixel_neko/miniz_wrap.c \
+	$(XMP_SRCS)
+
+PVZ_ALL_CXX := \
+	$(wildcard src/*.cpp) \
+	$(wildcard src/Lawn/*.cpp) \
+	$(wildcard src/Lawn/System/*.cpp) \
+	$(wildcard src/Lawn/Widget/*.cpp) \
+	$(wildcard src/PvzpLib/*.cpp) \
+	$(wildcard src/SexyAppFramework/*.cpp) \
+	$(wildcard src/SexyAppFramework/graphics/*.cpp) \
+	$(wildcard src/SexyAppFramework/imagelib/*.cpp) \
+	$(wildcard src/SexyAppFramework/misc/*.cpp) \
+	$(wildcard src/SexyAppFramework/paklib/*.cpp) \
+	$(wildcard src/SexyAppFramework/sound/*.cpp) \
+	$(wildcard src/SexyAppFramework/widget/*.cpp) \
+	src/SexyAppFramework/platform/default/Input.cpp \
+	src/SexyAppFramework/platform/default/Window.cpp
+
+PVZ_EXCLUDED := \
+	src/SexyAppFramework/graphics/GLImage.cpp \
+	src/SexyAppFramework/graphics/GLInterface.cpp \
+	src/SexyAppFramework/graphics/GLRenderer.cpp \
+	src/SexyAppFramework/imagelib/ImageLib.cpp \
+	src/SexyAppFramework/sound/OpenMptMusic.cpp \
+	src/SexyAppFramework/sound/SDLMusicInterface.cpp \
+	src/SexyAppFramework/sound/SDLSoundInstance.cpp \
+	src/SexyAppFramework/sound/SDLSoundManager.cpp
+
+APP_CXX_SRCS := \
+	$(filter-out $(PVZ_EXCLUDED),$(PVZ_ALL_CXX)) \
+	platform/pixel_neko/pak_locator.cpp \
+	platform/pixel_neko/render_backend.cpp \
+	platform/pixel_neko/imagelib_stb.cpp \
+	platform/pixel_neko/mo3_unpack.cpp \
+	platform/pixel_neko/audio_backend.cpp \
+	platform/pixel_neko/trainer_engine.cpp
+
+EXTRA_CFLAGS := \
+	-D__PIXEL_NEKO__ \
+	-DSTB_VORBIS_NO_STDIO \
+	-DMINIZ_NO_STDIO -DMINIZ_NO_TIME -DMINIZ_NO_ARCHIVE_APIS -DMINIZ_NO_ARCHIVE_WRITING_APIS \
+	-DLIBXMP_CORE_PLAYER -DLIBXMP_NO_PROWIZARD -DLIBXMP_NO_DEPACKERS \
+	-Ithird_party/libxmp/include -Ithird_party/libxmp/src \
+	-I../../apps/browser/third_party/miniz \
+	-Wno-unused-parameter -Wno-sign-compare -Wno-unused-function -Wno-unused-variable -Wno-missing-field-initializers
+
+EXTRA_CXXFLAGS := \
+	-D__PIXEL_NEKO__ \
+	-DPVZP_LOW_MEMORY \
+	-DSTB_VORBIS_NO_STDIO \
+	-DMINIZ_NO_STDIO -DMINIZ_NO_TIME -DMINIZ_NO_ARCHIVE_APIS -DMINIZ_NO_ARCHIVE_WRITING_APIS \
+	-include ctype.h \
+	-Iplatform/pixel_neko/compat \
+	-Iplatform/pixel_neko \
+	-Isrc \
+	-Isrc/SexyAppFramework \
+	-Ithird_party/libxmp/include \
+	-I../../apps/browser/third_party/miniz \
+	-I../../apps/browser/third_party/stb \
+	-Wno-unused-parameter -Wno-sign-compare -Wno-unused-variable -Wno-unused-function \
+	-Wno-missing-field-initializers -Wno-reorder -Wno-switch -Wno-deprecated-declarations \
+	-Wno-unknown-pragmas -Wno-invalid-offsetof
+
+include $(SDK_DIR)/pxe_app.mk

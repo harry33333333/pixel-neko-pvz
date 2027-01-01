@@ -1,0 +1,11 @@
+#ifndef _PVZ_PXE_COMPAT_LOCALE
+#define _PVZ_PXE_COMPAT_LOCALE
+namespace std {
+class locale {
+public:
+    locale() = default;
+    explicit locale(const char*) {}
+    static locale classic() { return locale(); }
+};
+}
+#endif

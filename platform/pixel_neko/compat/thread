@@ -1,0 +1,95 @@
+#ifndef _PVZ_PXE_COMPAT_THREAD
+#define _PVZ_PXE_COMPAT_THREAD
+
+#include <pthread.h>
+#include <utility>
+#include <functional>
+#include <pxe/sys.h>
+
+namespace std {
+
+class thread {
+    pthread_t handle_ = 0;
+    bool joinable_ = false;
+
+    struct Trampoline {
+        std::function<void()> fn;
+    };
+
+    static void* entry(void* arg) {
+        Trampoline* t = static_cast<Trampoline*>(arg);
+        if (t) {
+            t->fn();
+            delete t;
+        }
+        return nullptr;
+    }
+
+public:
+    using id = pthread_t;
+    thread() noexcept = default;
+
+    template <class Fn, class... Args>
+    explicit thread(Fn&& fn, Args&&... args) {
+        auto* t = new Trampoline{
+            [f = std::forward<Fn>(fn), ...a = std::forward<Args>(args)]() mutable {
+                std::invoke(f, a...);
+            }
+        };
+        if (pthread_create(&handle_, nullptr, &thread::entry, t) == 0) {
+            joinable_ = true;
+        } else {
+            delete t;
+            joinable_ = false;
+        }
+    }
+
+    ~thread() {
+        if (joinable_) join();
+    }
+
+    thread(const thread&) = delete;
+    thread& operator=(const thread&) = delete;
+
+    thread(thread&& o) noexcept : handle_(o.handle_), joinable_(o.joinable_) {
+        o.handle_ = 0;
+        o.joinable_ = false;
+    }
+    thread& operator=(thread&& o) noexcept {
+        if (this != &o) {
+            if (joinable_) join();
+            handle_ = o.handle_;
+            joinable_ = o.joinable_;
+            o.handle_ = 0;
+            o.joinable_ = false;
+        }
+        return *this;
+    }
+
+    bool joinable() const noexcept { return joinable_; }
+    id get_id() const noexcept { return joinable_ ? handle_ : 0; }
+    void join() {
+        if (joinable_) {
+            pthread_join(handle_, nullptr);
+            joinable_ = false;
+            handle_ = 0;
+        }
+    }
+    void detach() {
+        if (joinable_) {
+            pthread_detach(handle_);
+            joinable_ = false;
+            handle_ = 0;
+        }
+    }
+    static unsigned int hardware_concurrency() noexcept { return 2; }
+};
+
+namespace this_thread {
+    inline thread::id get_id() noexcept { return pthread_self(); }
+    inline void yield() noexcept { pxe_yield(); }
+}
+
+} // namespace std
+
+#endif

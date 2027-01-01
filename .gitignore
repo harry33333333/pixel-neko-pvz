@@ -1,0 +1,11 @@
+*.pak
+*.exe
+*.o
+*.d
+*.a
+*.elf
+*.pxe
+build/
+obj/
+userdata/
+pvz.ini

@@ -1,0 +1,142 @@
+#ifndef _PVZ_PXE_COMPAT_FSTREAM
+#define _PVZ_PXE_COMPAT_FSTREAM
+
+#include <cstdio>
+#include <cstddef>
+#include <iosfwd>
+#include <string>
+#include <string_view>
+
+namespace std {
+
+using streamsize = ptrdiff_t;
+
+template <>
+class basic_ios<char, char_traits<char>> {
+public:
+    using openmode = int;
+    using seekdir = int;
+    static constexpr int in     = 1;
+    static constexpr int out    = 2;
+    static constexpr int binary = 4;
+    static constexpr int app    = 8;
+    static constexpr int trunc  = 16;
+    static constexpr int beg    = SEEK_SET;
+    static constexpr int cur    = SEEK_CUR;
+    static constexpr int end    = SEEK_END;
+};
+
+template <>
+class basic_ifstream<char, char_traits<char>> {
+    FILE* fp_ = nullptr;
+    bool eof_ = false;
+    bool fail_ = false;
+    size_t gcount_ = 0;
+public:
+    static constexpr int in = 1;
+    static constexpr int binary = 4;
+    basic_ifstream() = default;
+    explicit basic_ifstream(const std::string& p, int mode = ios::in) { open(p, mode); }
+    explicit basic_ifstream(const char* p, int mode = ios::in) { open(p, mode); }
+    template <class PathT, class = decltype(std::declval<const PathT&>().c_str())>
+    explicit basic_ifstream(const PathT& p, int mode = ios::in) { open(p.c_str(), mode); }
+    ~basic_ifstream() { close(); }
+    void open(const std::string& p, int mode = ios::in) { open(p.c_str(), mode); }
+    template <class PathT, class = decltype(std::declval<const PathT&>().c_str())>
+    void open(const PathT& p, int mode = ios::in) { open(p.c_str(), mode); }
+    void open(const char* p, int mode = ios::in) {
+        close();
+        if (!p) { fail_ = true; return; }
+        std::string pp(p);
+        for (char& c : pp) if (c == '/') c = '\\';
+        fp_ = std::fopen(pp.c_str(), (mode & ios::binary) ? "rb" : "r");
+        fail_ = (fp_ == nullptr);
+        eof_ = false;
+    }
+    void close() { if (fp_) { std::fclose(fp_); fp_ = nullptr; } }
+    bool is_open() const { return fp_ != nullptr; }
+    bool good() const { return fp_ && !fail_ && !eof_; }
+    bool eof() const { return eof_; }
+    bool fail() const { return fail_; }
+    explicit operator bool() const { return fp_ && !fail_; }
+    size_t gcount() const { return gcount_; }
+    basic_ifstream& read(char* buf, streamsize n) {
+        if (!fp_) { fail_ = true; gcount_ = 0; return *this; }
+        gcount_ = std::fread(buf, 1, static_cast<size_t>(n), fp_);
+        if (gcount_ < static_cast<size_t>(n)) { eof_ = true; fail_ = true; }
+        return *this;
+    }
+    basic_ifstream& seekg(long off, int dir = ios::beg) {
+        if (fp_) std::fseek(fp_, off, dir);
+        return *this;
+    }
+    long tellg() { return fp_ ? std::ftell(fp_) : -1; }
+    bool getline_str(std::string& out) {
+        out.clear();
+        if (!fp_) { fail_ = true; return false; }
+        int c;
+        bool any = false;
+        while ((c = std::fgetc(fp_)) != EOF) {
+            any = true;
+            if (c == '\n') break;
+            if (c != '\r') out.push_back(static_cast<char>(c));
+        }
+        if (c == EOF) { eof_ = true; if (!any) { fail_ = true; return false; } }
+        return true;
+    }
+};
+
+inline bool getline(ifstream& is, std::string& str) { return is.getline_str(str); }
+
+template <>
+class basic_ofstream<char, char_traits<char>> {
+    FILE* fp_ = nullptr;
+    bool fail_ = false;
+public:
+    static constexpr int out = 2;
+    static constexpr int binary = 4;
+    static constexpr int app = 8;
+    static constexpr int trunc = 16;
+    basic_ofstream() = default;
+    explicit basic_ofstream(const std::string& p, int mode = ios::out) { open(p, mode); }
+    explicit basic_ofstream(const char* p, int mode = ios::out) { open(p, mode); }
+    template <class PathT, class = decltype(std::declval<const PathT&>().c_str())>
+    explicit basic_ofstream(const PathT& p, int mode = ios::out) { open(p.c_str(), mode); }
+    ~basic_ofstream() { close(); }
+    void open(const std::string& p, int mode = ios::out) { open(p.c_str(), mode); }
+    template <class PathT, class = decltype(std::declval<const PathT&>().c_str())>
+    void open(const PathT& p, int mode = ios::out) { open(p.c_str(), mode); }
+    void open(const char* p, int mode = ios::out) {
+        close();
+        if (!p) { fail_ = true; return; }
+        std::string pp(p);
+        for (char& c : pp) if (c == '/') c = '\\';
+        const char* m = (mode & ios::app) ? ((mode & ios::binary) ? "ab" : "a")
+                                          : ((mode & ios::binary) ? "wb" : "w");
+        fp_ = std::fopen(pp.c_str(), m);
+        fail_ = (fp_ == nullptr);
+    }
+    void close() { if (fp_) { std::fclose(fp_); fp_ = nullptr; } }
+    bool is_open() const { return fp_ != nullptr; }
+    bool good() const { return fp_ && !fail_; }
+    explicit operator bool() const { return fp_ && !fail_; }
+    basic_ofstream& write(const char* buf, streamsize n) {
+        if (!fp_ || std::fwrite(buf, 1, static_cast<size_t>(n), fp_) != static_cast<size_t>(n)) fail_ = true;
+        return *this;
+    }
+    basic_ofstream& flush() { if (fp_) std::fflush(fp_); return *this; }
+    basic_ofstream& operator<<(const char* s) { if (fp_ && s) std::fputs(s, fp_); return *this; }
+    basic_ofstream& operator<<(const std::string& s) { if (fp_) std::fwrite(s.data(), 1, s.size(), fp_); return *this; }
+    basic_ofstream& operator<<(std::string_view s) { if (fp_) std::fwrite(s.data(), 1, s.size(), fp_); return *this; }
+    basic_ofstream& operator<<(char c) { if (fp_) std::fputc(c, fp_); return *this; }
+    basic_ofstream& operator<<(int v) { if (fp_) std::fprintf(fp_, "%d", v); return *this; }
+    basic_ofstream& operator<<(basic_ofstream& (*fn)(basic_ofstream&)) { return fn(*this); }
+};
+
+inline basic_ofstream<char, char_traits<char>>& flush(basic_ofstream<char, char_traits<char>>& os) {
+    return os.flush();
+}
+
+} // namespace std
+
+#endif
