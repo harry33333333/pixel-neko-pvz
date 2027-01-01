@@ -37,6 +37,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 #include <vector>
 
 static constexpr int PVZ_AUDIO_RATE = 44100;
@@ -64,6 +65,7 @@ struct MIX_Track {
 };
 
 struct MIX_Mixer {
+    std::mutex        mix_mutex;
     SDL_AudioDeviceID dev_id = 0;
     SDL_AudioStream*  sfx_stream = nullptr;
     std::vector<MIX_Track*> sfx_tracks;
@@ -326,9 +328,12 @@ static void SDLCALL SfxMixCallback(void* userdata, SDL_AudioStream* stream, int 
     int frames = additional / 4;
     if (frames <= 0) return;
     if (frames > 2048) frames = 2048;
-    m->mix_buf.resize(static_cast<size_t>(frames) * 2);
-    MixTracksIntoBuffer(m->sfx_tracks, m->master_sfx_gain, m->mix_buf.data(), frames);
-    SDL_PutAudioStreamData(stream, m->mix_buf.data(), frames * 4);
+    std::vector<int16_t> local_buf(static_cast<size_t>(frames) * 2);
+    {
+        std::scoped_lock lk(m->mix_mutex);
+        MixTracksIntoBuffer(m->sfx_tracks, m->master_sfx_gain, local_buf.data(), frames);
+    }
+    SDL_PutAudioStreamData(stream, local_buf.data(), frames * 4);
 }
 
 static void SDLCALL MusicPcmCallback(void* userdata, SDL_AudioStream* stream, int additional, int) {
@@ -338,7 +343,10 @@ static void SDLCALL MusicPcmCallback(void* userdata, SDL_AudioStream* stream, in
     if (frames <= 0) return;
     if (frames > 2048) frames = 2048;
     std::vector<int16_t> buf(static_cast<size_t>(frames) * 2);
-    MixTracksIntoBuffer(m->music_tracks, m->master_music_gain, buf.data(), frames);
+    {
+        std::scoped_lock lk(m->mix_mutex);
+        MixTracksIntoBuffer(m->music_tracks, m->master_music_gain, buf.data(), frames);
+    }
     SDL_PutAudioStreamData(stream, buf.data(), frames * 4);
 }
 
@@ -350,6 +358,7 @@ static void SDLCALL MusicPcmCallback(void* userdata, SDL_AudioStream* stream, in
 namespace Sexy {
 
 struct XmpModuleWrapper {
+    std::mutex xmp_mutex;
     xmp_context ctx = nullptr;
     bool loaded = false;
     bool playing = false;
@@ -361,6 +370,7 @@ struct XmpModuleWrapper {
         for (int i = 0; i < 64; ++i) ch_vol[i] = 100;
     }
     ~XmpModuleWrapper() {
+        std::scoped_lock lk(xmp_mutex);
         if (ctx) {
             if (playing) xmp_end_player(ctx);
             if (loaded) xmp_release_module(ctx);
@@ -429,19 +439,25 @@ void OpenMptMusic::Rewind(int thePackedOrder) {
     auto* wrap = reinterpret_cast<XmpModuleWrapper*>(mModuleExt);
     if (!wrap || !wrap->ctx) return;
     if (mStream) SDL_ClearAudioStream(mStream);
-    xmp_restart_module(wrap->ctx);
-    for (int i = 0; i < 64; ++i) xmp_channel_vol(wrap->ctx, i, wrap->ch_vol[i]);
+    {
+        std::scoped_lock lk(wrap->xmp_mutex);
+        xmp_restart_module(wrap->ctx);
+        for (int i = 0; i < 64; ++i) xmp_channel_vol(wrap->ctx, i, wrap->ch_vol[i]);
+    }
     if (thePackedOrder > 0) JumpToOrder(thePackedOrder);
 }
 
 void OpenMptMusic::SetLooping(bool theLooping) {
     auto* wrap = reinterpret_cast<XmpModuleWrapper*>(mModuleExt);
-    if (wrap) wrap->looping = theLooping;
+    if (!wrap) return;
+    std::scoped_lock lk(wrap->xmp_mutex);
+    wrap->looping = theLooping;
 }
 
 void OpenMptMusic::JumpToOrder(int thePackedOrder) {
     auto* wrap = reinterpret_cast<XmpModuleWrapper*>(mModuleExt);
     if (!wrap || !wrap->ctx) return;
+    std::scoped_lock lk(wrap->xmp_mutex);
     uint32_t v = static_cast<uint32_t>(thePackedOrder);
     int order = static_cast<int>(v & 0xFFFFu);
     int row   = static_cast<int>((v >> 16) & 0xFFFFu);
@@ -452,6 +468,7 @@ void OpenMptMusic::JumpToOrder(int thePackedOrder) {
 int OpenMptMusic::GetOrder() const {
     auto* wrap = reinterpret_cast<XmpModuleWrapper*>(mModuleExt);
     if (!wrap || !wrap->ctx) return 0;
+    std::scoped_lock lk(wrap->xmp_mutex);
     struct xmp_frame_info fi{};
     xmp_get_frame_info(wrap->ctx, &fi);
     uint32_t order = static_cast<uint32_t>(fi.pos >= 0 ? fi.pos : 0);
@@ -462,6 +479,7 @@ int OpenMptMusic::GetOrder() const {
 void OpenMptMusic::SetChannelVolume(int theChannel, double theVolume) {
     auto* wrap = reinterpret_cast<XmpModuleWrapper*>(mModuleExt);
     if (!wrap || !wrap->ctx || theChannel < 0 || theChannel >= 64) return;
+    std::scoped_lock lk(wrap->xmp_mutex);
     int v = static_cast<int>(std::clamp(theVolume, 0.0, 1.0) * 100.0 + 0.5);
     wrap->ch_vol[theChannel] = v;
     xmp_channel_vol(wrap->ctx, theChannel, v);
@@ -474,12 +492,16 @@ void OpenMptMusic::RenderCallback(void* theUserData, SDL_AudioStream*, int theAd
 void OpenMptMusic::Render(int theByteCount) {
     auto* wrap = reinterpret_cast<XmpModuleWrapper*>(mModuleExt);
     if (!wrap || !wrap->ctx || !mStream) return;
-    int16_t pcm[2048 * 2];
+    int16_t pcm[1024 * 2];
     while (theByteCount > 0) {
         int bytes = std::min(theByteCount, static_cast<int>(sizeof(pcm)));
         bytes &= ~3;
         if (bytes <= 0) break;
-        int rc = xmp_play_buffer(wrap->ctx, pcm, bytes, wrap->looping ? 0 : 1);
+        int rc = 0;
+        {
+            std::scoped_lock lk(wrap->xmp_mutex);
+            rc = xmp_play_buffer(wrap->ctx, pcm, bytes, wrap->looping ? 0 : 1);
+        }
         if (rc != 0) {
             std::memset(pcm, 0, static_cast<size_t>(bytes));
             SDL_PutAudioStreamData(mStream, pcm, bytes);
@@ -511,6 +533,7 @@ SDLSoundInstance::SDLSoundInstance(SDLSoundManager* theSoundManager, intptr_t th
     mTrack = new MIX_Track();
     if (mSoundManagerP && mSoundManagerP->mMixer) {
         mSoundManagerP->AttachAudio(mSfxID, mTrack, mDurationMs);
+        std::scoped_lock lk(mSoundManagerP->mMixer->mix_mutex);
         mSoundManagerP->mMixer->sfx_tracks.push_back(mTrack);
     }
     RehupVolume();
@@ -518,6 +541,7 @@ SDLSoundInstance::SDLSoundInstance(SDLSoundManager* theSoundManager, intptr_t th
 
 SDLSoundInstance::~SDLSoundInstance() {
     if (mSoundManagerP && mSoundManagerP->mMixer && mTrack) {
+        std::scoped_lock lk(mSoundManagerP->mMixer->mix_mutex);
         auto& v = mSoundManagerP->mMixer->sfx_tracks;
         v.erase(std::remove(v.begin(), v.end(), mTrack), v.end());
     }
@@ -554,19 +578,34 @@ bool SDLSoundInstance::Play(bool looping, bool autoRelease) {
     if (mReleased || !mTrack || !mTrack->audio) return false;
     mAutoRelease = autoRelease;
     mHasPlayed = true;
-    mTrack->pos_frame = 0.0;
-    mTrack->step = mPitch;
-    mTrack->looping = looping;
-    mTrack->paused = false;
-    mTrack->playing = true;
+    if (mSoundManagerP && mSoundManagerP->mMixer) {
+        std::scoped_lock lk(mSoundManagerP->mMixer->mix_mutex);
+        mTrack->pos_frame = 0.0;
+        mTrack->step = mPitch;
+        mTrack->looping = looping;
+        mTrack->paused = false;
+        mTrack->playing = true;
+    } else {
+        mTrack->pos_frame = 0.0;
+        mTrack->step = mPitch;
+        mTrack->looping = looping;
+        mTrack->paused = false;
+        mTrack->playing = true;
+    }
     RehupVolume();
     return true;
 }
 
 void SDLSoundInstance::Stop() {
     if (mTrack) {
-        mTrack->playing = false;
-        mTrack->pos_frame = 0.0;
+        if (mSoundManagerP && mSoundManagerP->mMixer) {
+            std::scoped_lock lk(mSoundManagerP->mMixer->mix_mutex);
+            mTrack->playing = false;
+            mTrack->pos_frame = 0.0;
+        } else {
+            mTrack->playing = false;
+            mTrack->pos_frame = 0.0;
+        }
     }
 }
 
@@ -686,6 +725,7 @@ bool SDLSoundManager::AttachAudio(intptr_t theSfxID, MIX_Track* theTrack, int& t
 void SDLSoundManager::ReleaseDecodedAudio(intptr_t theSfxID) {
     MIX_Audio* old = mSourceSounds[theSfxID].exchange(nullptr);
     if (old && mMixer) {
+        std::scoped_lock lk(mMixer->mix_mutex);
         for (MIX_Track* tr : mMixer->sfx_tracks) {
             if (tr && tr->audio == old) { tr->playing = false; tr->audio = nullptr; }
         }
@@ -893,7 +933,10 @@ bool SDLMusicInterface::LoadMusicFromMemory(int theSongId, const void* theData, 
         auto* tr = new MIX_Track();
         tr->audio = a;
         info.mTrack.reset(tr);
-        mMixer->music_tracks.push_back(tr);
+        {
+            std::scoped_lock mlk(mMixer->mix_mutex);
+            mMixer->music_tracks.push_back(tr);
+        }
     }
     mMusicMap.emplace(theSongId, std::move(info));
     return true;
@@ -984,6 +1027,7 @@ void SDLMusicInterface::UnloadMusic(int theSongId) {
     if (it == mMusicMap.end()) return;
     StopMusic(theSongId);
     if (mMixer && it->second.mTrack) {
+        std::scoped_lock mlk(mMixer->mix_mutex);
         auto& v = mMixer->music_tracks;
         v.erase(std::remove(v.begin(), v.end(), it->second.mTrack.get()), v.end());
     }

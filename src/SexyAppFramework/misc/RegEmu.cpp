@@ -28,6 +28,9 @@
 #include "Common.h"
 #include "misc/Log.h"
 #include "FileSystem.h"
+#ifdef __PIXEL_NEKO__
+#include "../../../platform/pixel_neko/pak_locator.h"
+#endif
 
 #include <map>
 #include <cstdio>
@@ -49,6 +52,10 @@ static std::string currFile;
 
 static void SaveToFile()
 {
+#ifdef __PIXEL_NEKO__
+	if (pvz_is_live_mode())
+		return;
+#endif
 	if (currFile.empty())
 	{
 		Sexy::LogInfoLn("RegEmu: Filename not specified, can't save");
@@ -98,6 +105,14 @@ void regemu::SetRegFile(const std::string& fileName)
 {
 	currFile = fileName;
 	registry.clear();
+
+#ifdef __PIXEL_NEKO__
+	if (pvz_is_live_mode())
+	{
+		Sexy::LogInfoLn("RegEmu: Live mode active, keeping registry in volatile RAM");
+		return;
+	}
+#endif
 
 	std::ifstream f(Sexy::PathFromU8(currFile), std::ios::binary);
 	if (!f)

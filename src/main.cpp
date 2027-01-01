@@ -45,6 +45,7 @@ int main(int argc, char** argv)
 #endif
 
 #ifdef __PIXEL_NEKO__
+	pvz_set_exe_path((argc > 0 && argv && argv[0]) ? argv[0] : nullptr);
 	if (!pvz_locate_or_pick_main_pak())
 		return 0;
 	PvzNeko::TrainerInit();

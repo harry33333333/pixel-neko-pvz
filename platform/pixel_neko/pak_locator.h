@@ -18,6 +18,13 @@ typedef struct {
 
 extern pvz_neko_config_t g_pvz_cfg;
 
+/* Pass argv[0] so the locator also checks the executable's own directory. */
+void pvz_set_exe_path(const char* argv0);
+
+/* Returns 1 when booted in Live / Installer mode (volatile RAM-only saves),
+ * or 0 when booted in Local installed mode (persistent disk saves). */
+int  pvz_is_live_mode(void);
+
 void pvz_config_load(void);
 void pvz_config_save(void);
 
@@ -29,16 +36,27 @@ int  pvz_verify_main_pak(const char* path);
  * Returns 1 on success (path stored in g_pvz_cfg.main_pak_path), 0 if user exited. */
 int  pvz_locate_or_pick_main_pak(void);
 
-/* Always opens file dialog to select a new main.pak and persists to pvz.ini. */
+/* Always opens file dialog to select a new main.pak and persists to pvz.ini (Local mode). */
 int  pvz_pick_main_pak_interactive(char* out_path, size_t out_cap);
 
-/* Returns writable userdata directory (e.g. "C:\\GAME\\pvz\\userdata\\") */
+/* Returns AppData folder ("/mem/pvz/" in Live mode, "<sys>:/GAME/pvz/" in Local mode). */
+const char* pvz_get_appdata_dir(void);
+/* Returns writable userdata directory ("/mem/pvz/userdata/" in Live mode, "<sys>:\\GAME\\pvz\\userdata\\" in Local mode) */
 const char* pvz_get_userdata_dir(void);
 /* Returns directory containing main.pak (with trailing separator) */
 const char* pvz_get_resource_dir(void);
+
+/* Live-mode volatile in-memory save store (lost when pvz.pxe exits/restarts). */
+typedef void (*pvz_memsave_read_cb)(const void* data, size_t len, void* ctx);
+int  pvz_memsave_is_path(const char* path);
+int  pvz_memsave_write(const char* path, const void* data, size_t len);
+int  pvz_memsave_read(const char* path, pvz_memsave_read_cb cb, void* ctx);
+int  pvz_memsave_exists(const char* path);
+int  pvz_memsave_erase(const char* path);
 
 #ifdef __cplusplus
 }
 #endif
 
 #endif /* _PVZ_PIXEL_NEKO_PAK_LOCATOR_H */
+

@@ -79,6 +79,9 @@
 #include "paklib/PakInterface.h"
 #include "sound/DummyMusicInterface.h"
 #include "misc/RegEmu.h"
+#ifdef __PIXEL_NEKO__
+#include "../../platform/pixel_neko/pak_locator.h"
+#endif
 #include "graphics/Graphics.h"
 #ifdef __PIXEL_NEKO__
 #include "../../platform/pixel_neko/pak_locator.h"
@@ -1083,7 +1086,15 @@ bool SexyAppBase::WriteBytesToFile(const std::string& theFileName, const void *t
 		return true;
 	}
 
-	if (!WriteDiskFile(PathFromU8(theFileName), theData, theDataLen))
+	bool aWriteOk = false;
+#ifdef __PIXEL_NEKO__
+	if (pvz_is_live_mode() && pvz_memsave_is_path(theFileName.c_str()))
+		aWriteOk = (pvz_memsave_write(theFileName.c_str(), theData, theDataLen) != 0);
+	else
+#endif
+		aWriteOk = WriteDiskFile(PathFromU8(theFileName), theData, theDataLen);
+
+	if (!aWriteOk)
 	{
 		if ((mRecordingDemoBuffer) && IsOnPrimaryThread())
 		{
@@ -1130,7 +1141,21 @@ bool SexyAppBase::ReadBufferFromFile(const std::string& theFileName, Buffer* the
 		return true;
 	}
 
-	const bool aSuccess = ReadAssetFile(theFileName, theBuffer);
+	bool aSuccess = false;
+#ifdef __PIXEL_NEKO__
+	if (pvz_is_live_mode() && pvz_memsave_is_path(theFileName.c_str()))
+	{
+		theBuffer->Clear();
+		auto aCopyCb = [](const void* data, size_t len, void* ctx) {
+			auto* buf = static_cast<Buffer*>(ctx);
+			if (data && len > 0)
+				buf->SetData(const_cast<uint8_t*>(static_cast<const uint8_t*>(data)), static_cast<int>(len));
+		};
+		aSuccess = (pvz_memsave_read(theFileName.c_str(), aCopyCb, theBuffer) != 0);
+	}
+	else
+#endif
+		aSuccess = ReadAssetFile(theFileName, theBuffer);
 	if ((mRecordingDemoBuffer) && IsOnPrimaryThread())
 	{
 		WriteDemoTimingBlock();
@@ -1165,17 +1190,26 @@ bool SexyAppBase::FileExists(const std::string& theFileName)
 	}
 	else
 	{
-		auto aFP = OpenPakFile(theFileName.c_str(), "rb");
+		bool aExists = false;
+#ifdef __PIXEL_NEKO__
+		if (pvz_is_live_mode() && pvz_memsave_is_path(theFileName.c_str()))
+			aExists = (pvz_memsave_exists(theFileName.c_str()) != 0);
+		else
+#endif
+		{
+			auto aFP = OpenPakFile(theFileName.c_str(), "rb");
+			aExists = (aFP != nullptr);
+		}
 
 		if ((mRecordingDemoBuffer) && IsOnPrimaryThread())
 		{
 			WriteDemoTimingBlock();
 			mDemoBuffer.WriteNumBits(0, 1);
 			mDemoBuffer.WriteNumBits(DEMO_FILE_EXISTS, 5);
-			mDemoBuffer.WriteNumBits((aFP != nullptr) ? 1 : 0, 1);
+			mDemoBuffer.WriteNumBits(aExists ? 1 : 0, 1);
 		}
 
-		return aFP != nullptr;
+		return aExists;
 	}
 }
 
@@ -1183,6 +1217,11 @@ bool SexyAppBase::EraseFile(const std::string& theFileName)
 {
 	if (mPlayingDemoBuffer)
 		return true;
+
+#ifdef __PIXEL_NEKO__
+	if (pvz_is_live_mode() && pvz_memsave_is_path(theFileName.c_str()))
+		return pvz_memsave_erase(theFileName.c_str()) != 0;
+#endif
 
 	return EraseDiskFile(PathFromU8(theFileName));
 }
@@ -2872,7 +2911,7 @@ void SexyAppBase::Init()
 	}
 #elif defined(__PIXEL_NEKO__)
 	{
-		SetAppDataFolder("C:/GAME/pvz/");
+		SetAppDataFolder(pvz_get_appdata_dir());
 	}
 #elif !defined(__SWITCH__)
 	{

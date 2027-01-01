@@ -98,6 +98,14 @@ static std::string MakeAlphaSuffixName(const std::string& name) {
     return base + "_";
 }
 
+static bool IsOptionalPartnerLogo(const std::string& name) {
+    std::string lower = name;
+    for (char& c : lower) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return lower.find("partner_logo") != std::string::npos;
+}
+
 Image* ImageLib::GetImage(const std::string& theFileName, bool lookForAlphaImage, uint32_t theAlphaComposeColor) {
     if (!gAutoLoadAlpha) lookForAlphaImage = false;
 
@@ -117,6 +125,19 @@ Image* ImageLib::GetImage(const std::string& theFileName, bool lookForAlphaImage
                 }
                 return alphaImg.release();
             }
+        }
+        /* Retail PC main.pak omits optional external properties/partner_logo;
+         * TitleScreen defaults DisplayPartnerLogo=false, so synthesize a 1x1
+         * transparent placeholder rather than aborting startup. */
+        if (IsOptionalPartnerLogo(theFileName)) {
+            auto* dummy = new Image();
+            dummy->mWidth = 1;
+            dummy->mHeight = 1;
+            auto* bits = new uint32_t[2];
+            bits[0] = 0x00000000u;
+            bits[1] = 0x00000000u;
+            dummy->mBits.reset(bits);
+            return dummy;
         }
         return nullptr;
     }
@@ -140,3 +161,4 @@ Image* ImageLib::GetImage(const std::string& theFileName, bool lookForAlphaImage
 bool ImageLib::WriteJPEGImage(const std::string&, Image*) { return false; }
 bool ImageLib::WritePNGImage(const std::string&, Image*) { return false; }
 bool ImageLib::WriteTGAImage(const std::string&, Image*) { return false; }
+

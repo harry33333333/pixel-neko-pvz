@@ -291,8 +291,11 @@ bool Sexy::IsPathRooted(std::string_view thePath)
 {
 	if (thePath.empty())
 		return false;
-#if defined(_WIN32) || defined(__PIXEL_NEKO__)
+#if defined(_WIN32)
 	return PathFromU8(thePath).has_root_path();
+#elif defined(__PIXEL_NEKO__)
+	return thePath.front() == '/' || thePath.front() == '\\' ||
+		(thePath.size() >= 2 && thePath[1] == ':');
 #else
 	return thePath.front() == '/' || SwitchMountLen(thePath) != 0;
 #endif
@@ -607,6 +610,10 @@ void Sexy::MkDir(std::string_view theDir)
 {
 	if (theDir.empty())
 		return;
+#ifdef __PIXEL_NEKO__
+	if (theDir.rfind("/mem/", 0) == 0 || theDir == "/mem")
+		return;
+#endif
 
 	std::error_code ec;
 	if (std::filesystem::create_directories(PathFromU8(theDir), ec))
