@@ -20,6 +20,9 @@
  */
 
 #include "FileSystem.h"
+#ifdef __PIXEL_NEKO__
+#include "../../platform/pixel_neko/pak_locator.h"
+#endif
 
 #include <algorithm>
 #include <cerrno>
@@ -459,6 +462,11 @@ bool Sexy::WriteDiskFile(const std::filesystem::path& thePath, const void* theDa
 {
 	if (thePath.empty())
 		return false;
+#ifdef __PIXEL_NEKO__
+	const std::string aU8Path = PathToU8(thePath);
+	if (pvz_is_live_mode() && pvz_memsave_is_path(aU8Path.c_str()))
+		return pvz_memsave_write(aU8Path.c_str(), theData, theSize) != 0;
+#endif
 
 	std::error_code ec;
 	if (thePath.has_parent_path())
@@ -475,6 +483,11 @@ bool Sexy::EraseDiskFile(const std::filesystem::path& thePath)
 {
 	if (thePath.empty())
 		return false;
+#ifdef __PIXEL_NEKO__
+	const std::string aU8Path = PathToU8(thePath);
+	if (pvz_is_live_mode() && pvz_memsave_is_path(aU8Path.c_str()))
+		return pvz_memsave_erase(aU8Path.c_str()) != 0;
+#endif
 
 	std::error_code anError;
 	const bool aRemoved = std::filesystem::remove(thePath, anError);

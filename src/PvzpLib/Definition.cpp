@@ -34,6 +34,9 @@
 #include "PvzpDebug.h"
 #include "PvzpLog.h"
 #include "Definition.h"
+#ifdef __PIXEL_NEKO__
+#include "../../platform/pixel_neko/pak_locator.h"
+#endif
 #include "zlib.h"
 #include "FileSystem.h"
 #include "paklib/PakInterface.h"
@@ -651,23 +654,45 @@ bool DefinitionReadCompiledFile(const std::string& theCompiledFilePath, const De
 	aTimer.Start();
 
 	std::string aFullCompiledPath = DefinitionGetCompiledCacheFullPath(theCompiledFilePath);
-	std::ifstream aFileStream(Sexy::PathFromU8(aFullCompiledPath), std::ios::binary);
-	if (!aFileStream)
+	std::vector<uint8_t> aCompressedBuffer;
+	size_t aCompressedSize = 0;
+
+#ifdef __PIXEL_NEKO__
+	if (pvz_is_live_mode() && pvz_memsave_is_path(aFullCompiledPath.c_str()))
 	{
-		aFileStream.open(Sexy::PathFromU8(theCompiledFilePath), std::ios::binary);
+		auto aCopyCb = [](const void* data, size_t len, void* ctx) {
+			auto* dst = static_cast<std::vector<uint8_t>*>(ctx);
+			if (data && len > 0)
+			{
+				const auto* bytes = static_cast<const uint8_t*>(data);
+				dst->assign(bytes, bytes + len);
+			}
+		};
+		if (!pvz_memsave_read(aFullCompiledPath.c_str(), aCopyCb, &aCompressedBuffer))
+			return false;
+		aCompressedSize = aCompressedBuffer.size();
 	}
+	else
+#endif
+	{
+		std::ifstream aFileStream(Sexy::PathFromU8(aFullCompiledPath), std::ios::binary);
+		if (!aFileStream)
+		{
+			aFileStream.open(Sexy::PathFromU8(theCompiledFilePath), std::ios::binary);
+		}
 
-	if (!aFileStream) return false;
+		if (!aFileStream) return false;
 
-	aFileStream.seekg(0, std::ios::end);
-	size_t aCompressedSize = (size_t)aFileStream.tellg();
-	aFileStream.seekg(0, std::ios::beg);
-	std::vector<uint8_t> aCompressedBuffer(aCompressedSize);
-	aFileStream.read(reinterpret_cast<char*>(aCompressedBuffer.data()), (std::streamsize)aCompressedSize);
-	bool aReadCompressedFailed = !aFileStream || (size_t)aFileStream.gcount() != aCompressedSize;
-	if (aReadCompressedFailed) {
-		PvzpLogLn("Failed to read compiled file: {}", theCompiledFilePath);
-		return false;
+		aFileStream.seekg(0, std::ios::end);
+		aCompressedSize = (size_t)aFileStream.tellg();
+		aFileStream.seekg(0, std::ios::beg);
+		aCompressedBuffer.resize(aCompressedSize);
+		aFileStream.read(reinterpret_cast<char*>(aCompressedBuffer.data()), (std::streamsize)aCompressedSize);
+		bool aReadCompressedFailed = !aFileStream || (size_t)aFileStream.gcount() != aCompressedSize;
+		if (aReadCompressedFailed) {
+			PvzpLogLn("Failed to read compiled file: {}", theCompiledFilePath);
+			return false;
+		}
 	}
 
 	size_t aUncompressedSize;
@@ -1347,7 +1372,11 @@ bool DefinitionCompileFile(const std::string& theXMLFilePath, const std::string&
 	else if (!DefinitionLoadMap(&aXMLParser, theDefMap, theDefinition))
 		return false;
 
-	return DefinitionWriteCompiledFile(theCompiledFilePath, theDefMap, theDefinition);
+	if (!DefinitionWriteCompiledFile(theCompiledFilePath, theDefMap, theDefinition))
+	{
+		PvzpLogLn("Warning: failed to persist compiled cache '{}', keeping definition in RAM", theCompiledFilePath);
+	}
+	return true;
 }
 
 bool DefinitionCompileAndLoad(const std::string& theXMLFilePath, const DefMap* theDefMap, void* theDefinition)
