@@ -689,7 +689,9 @@ bool UnpackMO3ToIT(const uint8_t* data, size_t size, std::vector<uint8_t>& out_i
 
     std::vector<std::vector<ITCell>> patterns(numPatterns);
     for (uint16_t p = 0; p < numPatterns; ++p) {
-        uint16_t rows = std::clamp<uint16_t>(patRows[p], 1, 200);
+        /* XM modules (such as PvZ mainmusic.mo3) use up to 256 rows per pattern;
+         * libxmp's IT loader supports up to 1024 rows, so never truncate at 200! */
+        uint16_t rows = std::clamp<uint16_t>(patRows[p], 1, 256);
         patRows[p] = rows;
         patterns[p].resize(static_cast<size_t>(rows) * numChannels);
 
@@ -764,6 +766,50 @@ bool UnpackMO3ToIT(const uint8_t* data, size_t size, std::vector<uint8_t>& out_i
                     case 0x10: /* Pattern Break */
                         cell.hasCmd = true; cell.cmd = 3; /* C */
                         cell.param = isIT ? val : static_cast<uint8_t>(((val >> 4) * 10) + (val & 0x0F));
+                        break;
+                    case 0x11: /* MOD/XM Exy Extended Effects -> IT equivalents */
+                        switch (val >> 4) {
+                        case 0x1: /* E1x Fine Porta Up -> IT F Fx */
+                            if (val & 0x0F) { cell.hasCmd = true; cell.cmd = 6; cell.param = static_cast<uint8_t>(0xF0 | (val & 0x0F)); }
+                            break;
+                        case 0x2: /* E2x Fine Porta Down -> IT E Fx */
+                            if (val & 0x0F) { cell.hasCmd = true; cell.cmd = 5; cell.param = static_cast<uint8_t>(0xF0 | (val & 0x0F)); }
+                            break;
+                        case 0x3: /* E3x Glissando -> IT S1x */
+                            cell.hasCmd = true; cell.cmd = 19; cell.param = static_cast<uint8_t>(0x10 | (val & 0x0F));
+                            break;
+                        case 0x4: /* E4x Vibrato Waveform -> IT S3x */
+                            cell.hasCmd = true; cell.cmd = 19; cell.param = static_cast<uint8_t>(0x30 | (val & 0x0F));
+                            break;
+                        case 0x6: /* E6x Pattern Loop -> IT SBx */
+                            cell.hasCmd = true; cell.cmd = 19; cell.param = static_cast<uint8_t>(0xB0 | (val & 0x0F));
+                            break;
+                        case 0x7: /* E7x Tremolo Waveform -> IT S4x */
+                            cell.hasCmd = true; cell.cmd = 19; cell.param = static_cast<uint8_t>(0x40 | (val & 0x0F));
+                            break;
+                        case 0x8: /* E8x Coarse Panning -> IT S8x */
+                            cell.hasCmd = true; cell.cmd = 19; cell.param = static_cast<uint8_t>(0x80 | (val & 0x0F));
+                            break;
+                        case 0x9: /* E9x Retrigger Note -> IT Q0x */
+                            cell.hasCmd = true; cell.cmd = 17; cell.param = static_cast<uint8_t>(val & 0x0F);
+                            break;
+                        case 0xA: /* EAx Fine Vol Slide Up -> IT DxF */
+                            if (val & 0x0F) { cell.hasCmd = true; cell.cmd = 4; cell.param = static_cast<uint8_t>(((val & 0x0F) << 4) | 0x0F); }
+                            break;
+                        case 0xB: /* EBx Fine Vol Slide Down -> IT DFx */
+                            if (val & 0x0F) { cell.hasCmd = true; cell.cmd = 4; cell.param = static_cast<uint8_t>(0xF0 | (val & 0x0F)); }
+                            break;
+                        case 0xC: /* ECx Note Cut -> IT SCx */
+                            cell.hasCmd = true; cell.cmd = 19; cell.param = static_cast<uint8_t>(0xC0 | (val & 0x0F));
+                            break;
+                        case 0xD: /* EDx Note Delay -> IT SDx */
+                            cell.hasCmd = true; cell.cmd = 19; cell.param = static_cast<uint8_t>(0xD0 | (val & 0x0F));
+                            break;
+                        case 0xE: /* EEx Pattern Delay -> IT SEx */
+                            cell.hasCmd = true; cell.cmd = 19; cell.param = static_cast<uint8_t>(0xE0 | (val & 0x0F));
+                            break;
+                        default: break;
+                        }
                         break;
                     case 0x12: /* Speed / Tempo */
                         cell.hasCmd = true;
@@ -992,7 +1038,11 @@ bool UnpackMO3ToIT(const uint8_t* data, size_t size, std::vector<uint8_t>& out_i
         w.u8(ins.nna);
         w.u8(ins.dct);
         w.u8(ins.dca);
-        w.u16(ins.fadeOut);
+        /* XM fadeOut is 0..32768 (16-bit step from 65536); IT fadeOut is 0..1024 (step from 1024). */
+        uint16_t itFade = isXM
+                              ? std::min<uint16_t>(1024u, static_cast<uint16_t>((ins.fadeOut + 16u) >> 5))
+                              : std::min<uint16_t>(1024u, ins.fadeOut);
+        w.u16(itFade);
         w.u8(ins.pps);
         w.u8(ins.ppc);
         w.u8(isIT ? ClampU8(ins.globalVol, 0, 128) : 128);
@@ -1011,7 +1061,8 @@ bool UnpackMO3ToIT(const uint8_t* data, size_t size, std::vector<uint8_t>& out_i
         for (int n = 0; n < 120; ++n) {
             if (isXM) {
                 w.u8(static_cast<uint8_t>(n));
-                uint8_t smpNum = (n >= 12 && n < 108) ? static_cast<uint8_t>(ins.sampleMap[n - 12][1] + 1) : 0;
+                uint16_t rawSmp = (n >= 12 && n < 108) ? ins.sampleMap[n - 12][1] : 0xFFFFu;
+                uint8_t smpNum = (rawSmp < numSamples) ? static_cast<uint8_t>(rawSmp + 1) : 0;
                 w.u8(smpNum);
             } else {
                 w.u8(static_cast<uint8_t>(ins.sampleMap[n][0] < 120 ? ins.sampleMap[n][0] : n));

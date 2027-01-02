@@ -72,6 +72,7 @@ void GLImage::Blt(Image* theImage, int theX, int theY, const Rect& theSrcRect,
     if (srcMem && theFilter == ImageFilter::None && mBits != nullptr) {
         uint32_t* srcBits = srcMem->GetBits();
         if (srcBits != nullptr && srcMem->mColorTable == nullptr) {
+            srcMem->CommitBits();
             int sx = theSrcRect.mX, sy = theSrcRect.mY;
             int w = theSrcRect.mWidth, h = theSrcRect.mHeight;
             int dx = theX, dy = theY;
@@ -92,7 +93,7 @@ void GLImage::Blt(Image* theImage, int theX, int theY, const Rect& theSrcRect,
                 const uint32_t* sp = srcBits + (size_t)sy * (size_t)srcMem->mWidth + sx;
                 if (theDrawMode == Graphics::DRAWMODE_ADDITIVE) {
                     pxe_blit_additive(dp, mWidth * 4, sp, srcMem->mWidth * 4, w, h, tint);
-                } else if (!srcMem->mHasAlpha && tint == 0xFFFFFFFFu) {
+                } else if (!srcMem->mHasAlpha && !srcMem->mHasTrans && tint == 0xFFFFFFFFu) {
                     pxe_blit_copy(dp, mWidth * 4, sp, srcMem->mWidth * 4, w, h);
                 } else {
                     pxe_blit_tint_alpha(dp, mWidth * 4, sp, srcMem->mWidth * 4, w, h, tint);
@@ -127,6 +128,46 @@ void GLImage::StretchBlt(Image* theImage, const Rect& theDestRect, const Rect& t
                          bool fastStretch, ImageFilter theFilter) {
     if (!theImage) return;
     theImage->mDrawn = true;
+
+    auto* srcMem = dynamic_cast<MemoryImage*>(theImage);
+    if (srcMem && theFilter == ImageFilter::None && mBits != nullptr &&
+        theDestRect.mWidth > 0 && theDestRect.mHeight > 0 &&
+        theSrcRect.mWidth > 0 && theSrcRect.mHeight > 0) {
+        uint32_t* srcBits = srcMem->GetBits();
+        if (srcBits != nullptr && srcMem->mColorTable == nullptr) {
+            srcMem->CommitBits();
+            int rx0 = std::max({0, theDestRect.mX, theClipRect.mX});
+            int ry0 = std::max({0, theDestRect.mY, theClipRect.mY});
+            int rx1 = std::min({mWidth, theDestRect.mX + theDestRect.mWidth, theClipRect.mX + theClipRect.mWidth});
+            int ry1 = std::min({mHeight, theDestRect.mY + theDestRect.mHeight, theClipRect.mY + theClipRect.mHeight});
+            if (rx0 < rx1 && ry0 < ry1) {
+                uint32_t tint = ((uint32_t)(theColor.mAlpha & 0xFF) << 24) |
+                                ((uint32_t)(theColor.mRed & 0xFF) << 16) |
+                                ((uint32_t)(theColor.mGreen & 0xFF) << 8) |
+                                (uint32_t)(theColor.mBlue & 0xFF);
+                int bmode = (theDrawMode == Graphics::DRAWMODE_ADDITIVE)
+                                ? PXE_BLEND_ADDITIVE
+                                : ((!srcMem->mHasAlpha && !srcMem->mHasTrans && tint == 0xFFFFFFFFu)
+                                       ? PXE_BLEND_COPY
+                                       : PXE_BLEND_ALPHA);
+                int32_t step_x = (int32_t)(((int64_t)theSrcRect.mWidth << 16) / theDestRect.mWidth);
+                int32_t step_y = (int32_t)(((int64_t)theSrcRect.mHeight << 16) / theDestRect.mHeight);
+                int32_t m[6] = {
+                    step_x, 0, (theSrcRect.mX << 16) - theDestRect.mX * step_x,
+                    0, step_y, (theSrcRect.mY << 16) - theDestRect.mY * step_y
+                };
+                int full_src = (theSrcRect.mX == 0 && theSrcRect.mY == 0 &&
+                                theSrcRect.mWidth == srcMem->mWidth && theSrcRect.mHeight == srcMem->mHeight);
+                int bilinear = (!fastStretch && full_src) ? 1 : 0;
+                pxe_blit_transform(mBits.get(), rx0, ry0, rx1 - rx0, ry1 - ry0,
+                                   mWidth, mWidth, mHeight,
+                                   srcBits, srcMem->mWidth, srcMem->mHeight, srcMem->mWidth,
+                                   m, tint, bmode, bilinear);
+            }
+            return;
+        }
+    }
+
     MemoryImage::StretchBlt(theImage, theDestRect, theSrcRect, theClipRect, theColor,
                             theDrawMode, fastStretch, theFilter);
 }
@@ -186,6 +227,43 @@ void GLImage::StretchBltMirror(Image* theImage, const Rect& theDestRectOrig, con
                                bool fastStretch, ImageFilter theFilter) {
     if (!theImage) return;
     theImage->mDrawn = true;
+
+    auto* srcMem = dynamic_cast<MemoryImage*>(theImage);
+    if (srcMem && theFilter == ImageFilter::None && mBits != nullptr &&
+        theDestRectOrig.mWidth > 0 && theDestRectOrig.mHeight > 0 &&
+        theSrcRect.mWidth > 0 && theSrcRect.mHeight > 0) {
+        uint32_t* srcBits = srcMem->GetBits();
+        if (srcBits != nullptr && srcMem->mColorTable == nullptr) {
+            srcMem->CommitBits();
+            int rx0 = std::max({0, theDestRectOrig.mX, theClipRect.mX});
+            int ry0 = std::max({0, theDestRectOrig.mY, theClipRect.mY});
+            int rx1 = std::min({mWidth, theDestRectOrig.mX + theDestRectOrig.mWidth, theClipRect.mX + theClipRect.mWidth});
+            int ry1 = std::min({mHeight, theDestRectOrig.mY + theDestRectOrig.mHeight, theClipRect.mY + theClipRect.mHeight});
+            if (rx0 < rx1 && ry0 < ry1) {
+                uint32_t tint = ((uint32_t)(theColor.mAlpha & 0xFF) << 24) |
+                                ((uint32_t)(theColor.mRed & 0xFF) << 16) |
+                                ((uint32_t)(theColor.mGreen & 0xFF) << 8) |
+                                (uint32_t)(theColor.mBlue & 0xFF);
+                int bmode = (theDrawMode == Graphics::DRAWMODE_ADDITIVE)
+                                ? PXE_BLEND_ADDITIVE
+                                : ((!srcMem->mHasAlpha && !srcMem->mHasTrans && tint == 0xFFFFFFFFu)
+                                       ? PXE_BLEND_COPY
+                                       : PXE_BLEND_ALPHA);
+                int32_t step_x = (int32_t)(((int64_t)theSrcRect.mWidth << 16) / theDestRectOrig.mWidth);
+                int32_t step_y = (int32_t)(((int64_t)theSrcRect.mHeight << 16) / theDestRectOrig.mHeight);
+                int32_t m[6] = {
+                    -step_x, 0, ((theSrcRect.mX + theSrcRect.mWidth) << 16) - 1 + theDestRectOrig.mX * step_x,
+                    0, step_y, (theSrcRect.mY << 16) - theDestRectOrig.mY * step_y
+                };
+                pxe_blit_transform(mBits.get(), rx0, ry0, rx1 - rx0, ry1 - ry0,
+                                   mWidth, mWidth, mHeight,
+                                   srcBits, srcMem->mWidth, srcMem->mHeight, srcMem->mWidth,
+                                   m, tint, bmode, 0);
+            }
+            return;
+        }
+    }
+
     MemoryImage::StretchBltMirror(theImage, theDestRectOrig, theSrcRect, theClipRect,
                                   theColor, theDrawMode, fastStretch, theFilter);
 }

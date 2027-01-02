@@ -425,6 +425,7 @@ bool OpenMptMusic::Load(const void* theData, size_t theSize, int theSampleRate) 
     wrap->playing = true;
     xmp_set_player(wrap->ctx, XMP_PLAYER_INTERP, XMP_INTERP_LINEAR);
     xmp_set_player(wrap->ctx, XMP_PLAYER_VOLUME, 100);
+    xmp_set_player(wrap->ctx, XMP_PLAYER_MIX, 70);
 
     mModuleExt = reinterpret_cast<openmpt_module_ext*>(wrap);
     mModule = reinterpret_cast<openmpt_module*>(wrap);
@@ -440,9 +441,20 @@ void OpenMptMusic::Rewind(int thePackedOrder) {
     if (!wrap || !wrap->ctx) return;
     if (mStream) SDL_ClearAudioStream(mStream);
     {
+        /* Fully restart libxmp player so no active voices, envelopes, tempo,
+         * speed, or panning from the previous song bleed into the new song. */
         std::scoped_lock lk(wrap->xmp_mutex);
-        xmp_restart_module(wrap->ctx);
-        for (int i = 0; i < 64; ++i) xmp_channel_vol(wrap->ctx, i, wrap->ch_vol[i]);
+        if (wrap->playing) {
+            xmp_end_player(wrap->ctx);
+            wrap->playing = false;
+        }
+        if (xmp_start_player(wrap->ctx, mSampleRate > 0 ? mSampleRate : PVZ_AUDIO_RATE, 0) == 0) {
+            wrap->playing = true;
+            xmp_set_player(wrap->ctx, XMP_PLAYER_INTERP, XMP_INTERP_LINEAR);
+            xmp_set_player(wrap->ctx, XMP_PLAYER_VOLUME, 100);
+            xmp_set_player(wrap->ctx, XMP_PLAYER_MIX, 70);
+            for (int i = 0; i < 64; ++i) xmp_channel_vol(wrap->ctx, i, wrap->ch_vol[i]);
+        }
     }
     if (thePackedOrder > 0) JumpToOrder(thePackedOrder);
 }
